@@ -100,7 +100,7 @@ function Router() {
         <Route path="/kalkulator" component={Kalkulator} />
 
         {/* Produktdatenblatt-Konfigurator */}
-        <Route path="/datenblatt/p/:id" component={DatenblattPublicView} />
+        <Route path="/datenblatt/p/:slug" component={DatenblattPublicView} />
         <Route path="/datenblatt/:id" component={DatenblattEditor} />
         <Route path="/datenblatt" component={DatenblattKonfigurator} />
         {/* Kilometerabrechnung */}

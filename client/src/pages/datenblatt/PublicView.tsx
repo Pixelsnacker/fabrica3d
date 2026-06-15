@@ -1,93 +1,99 @@
-import { useEffect, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { useRoute } from 'wouter';
-import { Download } from 'lucide-react';
-import { Datasheet, DocLang, DOC_LANGS, LANG_FLAG, LANG_LABEL, loadOne, loadCompany } from './data';
-import DatenblattDocument from './DatenblattDocument';
+import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
+import { useRoute } from "wouter";
+import { Download } from "lucide-react";
+import {
+  Datasheet, Company, Plant, TranslatableFields,
+  getDatasheetBySlug, getTranslations, loadStammdaten, mergeForLang,
+} from "./data";
+import { LANGS, SHEET_T, isLang, type Lang } from "./i18n";
+import { DatasheetA4 } from "./DatasheetA4";
 
 /**
- * Öffentliche, dauerhafte Ansicht eines Datenblatts unter /datenblatt/p/:id.
- * Diese URL ist der Permanentlink für Webseite & ERP (Lotus Notes) – sie zeigt
- * immer den aktuellen Stand aus der Datenbank. ?embed=1 blendet die Toolbar aus,
- * ?pdf=1 öffnet direkt den PDF-Druckdialog, ?lang=en|pl|fr setzt die Sprache.
+ * Öffentliche, dauerhafte Ansicht unter /datenblatt/p/:slug.
+ * Permanentlink für Webseite & ERP (Lotus Notes) – zeigt immer den aktuellen
+ * Stand aus der gemeinsamen Supabase. ?embed=1 ohne Toolbar, ?pdf=1 Druckdialog,
+ * ?lang=en|pl|fr Startsprache.
  */
 export default function PublicView() {
-  const [, params] = useRoute('/datenblatt/p/:id');
-  const id = params?.id ?? '';
-  const search = new URLSearchParams(typeof window !== 'undefined' ? window.location.search : '');
-  const embed = search.get('embed') === '1';
-  const initialLang = (search.get('lang') as DocLang) || 'de';
+  const [, params] = useRoute("/datenblatt/p/:slug");
+  const slug = params?.slug ?? "";
+  const search = new URLSearchParams(typeof window !== "undefined" ? window.location.search : "");
+  const embed = search.get("embed") === "1";
+  const startLang = search.get("lang");
 
-  const [doc, setDoc] = useState<Datasheet | null | undefined>(undefined);
-  const [lang, setLang] = useState<DocLang>(DOC_LANGS.includes(initialLang) ? initialLang : 'de');
-  const company = loadCompany();
+  const [data, setData] = useState<Datasheet | null | undefined>(undefined);
+  const [translations, setTranslations] = useState<Partial<Record<Lang, TranslatableFields>>>({});
+  const [company, setCompany] = useState<Company | null>(null);
+  const [plants, setPlants] = useState<Plant[]>([]);
+  const [lang, setLang] = useState<Lang>(isLang(startLang) ? startLang : "de");
 
   useEffect(() => {
-    loadOne(id).then((d) => setDoc(d ?? null));
-  }, [id]);
+    let active = true;
+    (async () => {
+      try {
+        const d = await getDatasheetBySlug(slug);
+        if (!active) return;
+        if (!d) { setData(null); return; }
+        const [tr, st] = await Promise.all([getTranslations(d.id), loadStammdaten()]);
+        if (!active) return;
+        setData(d);
+        setTranslations(tr);
+        setCompany(st.company);
+        setPlants(st.plants);
+      } catch {
+        if (active) setData(null);
+      }
+    })();
+    return () => { active = false; };
+  }, [slug]);
 
-  const print = () => {
-    document.body.classList.add('ds-printing');
-    window.print();
-  };
+  const print = () => { document.body.classList.add("ds-printing"); window.print(); };
   useEffect(() => {
-    const after = () => document.body.classList.remove('ds-printing');
-    window.addEventListener('afterprint', after);
-    return () => window.removeEventListener('afterprint', after);
+    const after = () => document.body.classList.remove("ds-printing");
+    window.addEventListener("afterprint", after);
+    return () => window.removeEventListener("afterprint", after);
   }, []);
   useEffect(() => {
-    if (doc && search.get('pdf') === '1') {
-      const t = setTimeout(print, 400);
+    if (data && search.get("pdf") === "1") {
+      const t = setTimeout(print, 500);
       return () => clearTimeout(t);
     }
-  }, [doc]);
+  }, [data]);
 
-  if (doc === undefined) {
-    return <div className="min-h-screen flex items-center justify-center text-gray-400">Lädt …</div>;
-  }
-  if (doc === null) {
-    return (
-      <div className="min-h-screen flex items-center justify-center text-gray-500">
-        Datenblatt nicht gefunden.
-      </div>
-    );
-  }
+  if (data === undefined) return <div className="min-h-screen flex items-center justify-center text-gray-400">{SHEET_T[lang].loading}</div>;
+  if (data === null) return <div className="min-h-screen flex items-center justify-center text-gray-500">{SHEET_T[lang].notFoundTitle}</div>;
+
+  const rendered = mergeForLang(data, translations, lang);
 
   return (
     <div className="min-h-screen bg-gray-200 flex flex-col items-center py-6 px-2">
       {!embed && (
         <div className="ds-no-print w-full max-w-[210mm] flex items-center justify-between mb-4 px-1">
           <div className="flex items-center gap-1 bg-white p-1 rounded-lg shadow-sm">
-            {DOC_LANGS.map((l) => (
+            {LANGS.map((l) => (
               <button
-                key={l}
-                onClick={() => setLang(l)}
-                className={`px-3 py-1.5 rounded-md text-sm font-medium ${
-                  lang === l ? 'text-white bg-[#2563eb]' : 'text-gray-600 hover:bg-gray-100'
-                }`}
+                key={l.code}
+                onClick={() => setLang(l.code)}
+                className={`px-3 py-1.5 rounded-md text-sm font-medium ${lang === l.code ? "text-white" : "text-gray-600 hover:bg-gray-100"}`}
+                style={lang === l.code ? { background: "#2563eb" } : {}}
               >
-                {LANG_FLAG[l]} {LANG_LABEL[l]}
+                {l.flag} {l.code.toUpperCase()}
               </button>
             ))}
           </div>
-          <button
-            onClick={print}
-            className="flex items-center gap-2 px-4 py-2 rounded-lg text-white font-semibold bg-[#2563eb] shadow-sm"
-          >
-            <Download size={16} /> PDF herunterladen
+          <button onClick={print} className="flex items-center gap-2 px-4 py-2 rounded-lg text-white font-semibold shadow-sm" style={{ background: "#2563eb" }}>
+            <Download size={16} /> {SHEET_T[lang].downloadPdf}
           </button>
         </div>
       )}
 
       <div className="ds-no-print shadow-2xl bg-white">
-        <DatenblattDocument doc={doc} company={company} lang={lang} />
+        <DatasheetA4 data={rendered} company={company} plants={plants} lang={lang} />
       </div>
 
-      {/* Druck-Container */}
       {createPortal(
-        <div id="dsPrintRoot">
-          <DatenblattDocument doc={doc} company={company} lang={lang} />
-        </div>,
+        <div id="dsPrintRoot"><DatasheetA4 data={rendered} company={company} plants={plants} lang={lang} /></div>,
         document.body,
       )}
     </div>
