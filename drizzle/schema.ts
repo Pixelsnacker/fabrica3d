@@ -92,6 +92,23 @@ export type InsertSiteImage = typeof siteImages.$inferInsert;
  * (Cosine-Similarity über die gespeicherten Embeddings).
  */
 
+/** Kunden, Lieferanten und Ansprechpartner. */
+export const recallContacts = mysqlTable("recall_contacts", {
+  id: int("id").autoincrement().primaryKey(),
+  openId: varchar("openId", { length: 64 }).notNull(),
+  name: varchar("name", { length: 200 }).notNull(),
+  /** kunde = Kunde, lieferant = Lieferant, kontakt = sonstiger Ansprechpartner. */
+  kind: mysqlEnum("kind", ["kunde", "lieferant", "kontakt"]).default("kunde").notNull(),
+  company: varchar("company", { length: 200 }),
+  email: varchar("email", { length: 320 }),
+  phone: varchar("phone", { length: 64 }),
+  notes: text("notes"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+export type RecallContact = typeof recallContacts.$inferSelect;
+export type InsertRecallContact = typeof recallContacts.$inferInsert;
+
 /** Optionale Projekt-Container, um Erinnerungen zu bündeln. */
 export const recallProjects = mysqlTable("recall_projects", {
   id: int("id").autoincrement().primaryKey(),
@@ -101,11 +118,42 @@ export const recallProjects = mysqlTable("recall_projects", {
   description: text("description"),
   /** Frei wählbare Akzentfarbe (Hex), nur für die Darstellung. */
   color: varchar("color", { length: 20 }),
+  /** Produktionsstatus des Projekts. */
+  status: mysqlEnum("status", ["aktiv", "anfrage", "angebot", "produktion", "erledigt", "archiviert"])
+    .default("aktiv")
+    .notNull(),
+  /** Verknüpfter Kunde (Kontakt). */
+  customerContactId: int("customerContactId"),
+  /** Domänenfelder (frei, optional). */
+  material: varchar("material", { length: 200 }),
+  process: varchar("process", { length: 200 }),
+  dueDate: varchar("dueDate", { length: 20 }),
+  /** Gecachte KI-Zusammenfassung (strukturierte Bereiche). */
+  summaryCache: json("summaryCache").$type<Record<string, unknown>>(),
+  summaryUpdatedAt: timestamp("summaryUpdatedAt"),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 });
 export type RecallProject = typeof recallProjects.$inferSelect;
 export type InsertRecallProject = typeof recallProjects.$inferInsert;
+
+/** Aufgaben/Erinnerungen – immer mit (optionalem) Projektbezug. */
+export const recallTasks = mysqlTable("recall_tasks", {
+  id: int("id").autoincrement().primaryKey(),
+  openId: varchar("openId", { length: 64 }).notNull(),
+  projectId: int("projectId"),
+  /** Ursprungs-Erinnerung, aus der die Aufgabe erkannt wurde. */
+  sourceItemId: int("sourceItemId"),
+  title: varchar("title", { length: 300 }).notNull(),
+  status: mysqlEnum("status", ["offen", "erledigt"]).default("offen").notNull(),
+  /** Fälligkeit als YYYY-MM-DD (optional). */
+  dueDate: varchar("dueDate", { length: 20 }),
+  completedAt: timestamp("completedAt"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+export type RecallTask = typeof recallTasks.$inferSelect;
+export type InsertRecallTask = typeof recallTasks.$inferInsert;
 
 /** Die einzelne „Erinnerung" – der Kern des Systems. */
 export const recallItems = mysqlTable("recall_items", {
@@ -123,6 +171,22 @@ export const recallItems = mysqlTable("recall_items", {
    * printjob = Druckjob & Einstellungen
    */
   type: mysqlEnum("type", ["note", "lesson", "material", "supplier", "printjob"]).default("note").notNull(),
+  /**
+   * Triage-Status: alles Neue landet in der Inbox, bis es einsortiert
+   * (filed) oder archiviert wird.
+   */
+  status: mysqlEnum("status", ["inbox", "filed"]).default("inbox").notNull(),
+  /** Herkunft des Inhalts. */
+  sourceType: mysqlEnum("sourceType", ["text", "voice", "file", "email", "photo"])
+    .default("text")
+    .notNull(),
+  /** Verknüpfter Kontakt (Kunde/Lieferant), falls erkannt. */
+  contactId: int("contactId"),
+  /** Datei-Metadaten (bei sourceType = file/photo). */
+  fileUrl: text("fileUrl"),
+  fileName: varchar("fileName", { length: 300 }),
+  fileMime: varchar("fileMime", { length: 128 }),
+  fileSize: int("fileSize"),
   /** Kurzer Titel (von der KI vorgeschlagen, vom Nutzer überschreibbar). */
   title: varchar("title", { length: 300 }),
   /** Der Rohtext, so wie der Nutzer ihn erfasst hat. */

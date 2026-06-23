@@ -1,7 +1,16 @@
 import { z } from "zod";
 import { protectedProcedure, router } from "../_core/trpc";
 import { embedText, hybridScore } from "../_core/embeddings";
-import { answerFromContext, enrichItem, RECALL_TYPES } from "../recall.ai";
+import {
+  answerFromContext,
+  enrichItem,
+  extractTasks,
+  RECALL_TYPES,
+  suggestRouting,
+  summarizeProject,
+} from "../recall.ai";
+import { exportToMarkdown } from "../recall.markdown";
+import { storagePut } from "../storage";
 import type { RecallItem } from "../../drizzle/schema";
 import * as recallDb from "../recall.db";
 
@@ -42,12 +51,22 @@ export const recallRouter = router({
     list: protectedProcedure.query(({ ctx }) =>
       recallDb.listProjects(ctx.user.openId)
     ),
+    get: protectedProcedure
+      .input(z.object({ id: z.number().int() }))
+      .query(({ ctx, input }) => recallDb.getProject(ctx.user.openId, input.id)),
     create: protectedProcedure
       .input(
         z.object({
           name: z.string().min(1).max(200),
           description: z.string().max(2000).optional(),
           color: z.string().max(20).optional(),
+          status: z
+            .enum(["aktiv", "anfrage", "angebot", "produktion", "erledigt", "archiviert"])
+            .optional(),
+          customerContactId: z.number().int().nullable().optional(),
+          material: z.string().max(200).nullable().optional(),
+          process: z.string().max(200).nullable().optional(),
+          dueDate: z.string().max(20).nullable().optional(),
         })
       )
       .mutation(({ ctx, input }) =>
@@ -60,6 +79,13 @@ export const recallRouter = router({
           name: z.string().min(1).max(200).optional(),
           description: z.string().max(2000).nullable().optional(),
           color: z.string().max(20).nullable().optional(),
+          status: z
+            .enum(["aktiv", "anfrage", "angebot", "produktion", "erledigt", "archiviert"])
+            .optional(),
+          customerContactId: z.number().int().nullable().optional(),
+          material: z.string().max(200).nullable().optional(),
+          process: z.string().max(200).nullable().optional(),
+          dueDate: z.string().max(20).nullable().optional(),
         })
       )
       .mutation(async ({ ctx, input }) => {
@@ -73,6 +99,161 @@ export const recallRouter = router({
         await recallDb.deleteProject(ctx.user.openId, input.id);
         return { success: true } as const;
       }),
+
+    /** Automatische, strukturierte Projekt-Zusammenfassung (cached, mit Refresh). */
+    summarize: protectedProcedure
+      .input(z.object({ id: z.number().int(), refresh: z.boolean().optional() }))
+      .mutation(async ({ ctx, input }) => {
+        const project = await recallDb.getProject(ctx.user.openId, input.id);
+        if (!project) throw new Error("Projekt nicht gefunden.");
+        if (!input.refresh && project.summaryCache) {
+          return {
+            summary: project.summaryCache,
+            updatedAt: project.summaryUpdatedAt,
+            cached: true,
+          };
+        }
+        const items = await recallDb.listItems(ctx.user.openId, { projectId: input.id });
+        const openTasks = await recallDb.listTasks(ctx.user.openId, {
+          projectId: input.id,
+          status: "offen",
+        });
+        const summary = await summarizeProject({
+          projectName: project.name,
+          items: items.map(i => ({
+            type: i.type,
+            title: i.title ?? "",
+            content: i.content,
+            createdAt: new Date(i.createdAt).toISOString().slice(0, 10),
+          })),
+          openTasks: openTasks.map(t => t.title),
+        });
+        await recallDb.saveProjectSummary(ctx.user.openId, input.id, summary);
+        return { summary, updatedAt: new Date(), cached: false };
+      }),
+
+    /** Projekt-Chat: Frage nur über die Inhalte dieses Projekts beantworten. */
+    chat: protectedProcedure
+      .input(z.object({ id: z.number().int(), question: z.string().min(1).max(1000) }))
+      .mutation(async ({ ctx, input }) => {
+        const { vector } = await embedText(input.question);
+        const items = await recallDb.listItems(ctx.user.openId, { projectId: input.id });
+        const top = items
+          .map(item => ({
+            item,
+            score: hybridScore({
+              queryVector: vector,
+              itemVector: item.embedding,
+              queryText: input.question,
+              itemText: searchableText(item),
+            }),
+          }))
+          .sort((a, b) => b.score - a.score)
+          .slice(0, 8);
+        const answer = await answerFromContext(
+          input.question,
+          top.map(s => ({
+            id: s.item.id,
+            title: s.item.title ?? "",
+            content: s.item.content,
+            type: s.item.type,
+          }))
+        );
+        return { answer, sources: top.map(s => s.item) };
+      }),
+  }),
+
+  // -------------------------------------------------------------------------
+  // Kontakte (Kunden / Lieferanten / Ansprechpartner)
+  // -------------------------------------------------------------------------
+  contacts: router({
+    list: protectedProcedure.query(({ ctx }) => recallDb.listContacts(ctx.user.openId)),
+    create: protectedProcedure
+      .input(
+        z.object({
+          name: z.string().min(1).max(200),
+          kind: z.enum(["kunde", "lieferant", "kontakt"]).default("kunde"),
+          company: z.string().max(200).optional(),
+          email: z.string().max(320).optional(),
+          phone: z.string().max(64).optional(),
+          notes: z.string().max(2000).optional(),
+        })
+      )
+      .mutation(({ ctx, input }) => recallDb.createContact(ctx.user.openId, input)),
+    update: protectedProcedure
+      .input(
+        z.object({
+          id: z.number().int(),
+          name: z.string().min(1).max(200).optional(),
+          kind: z.enum(["kunde", "lieferant", "kontakt"]).optional(),
+          company: z.string().max(200).nullable().optional(),
+          email: z.string().max(320).nullable().optional(),
+          phone: z.string().max(64).nullable().optional(),
+          notes: z.string().max(2000).nullable().optional(),
+        })
+      )
+      .mutation(async ({ ctx, input }) => {
+        const { id, ...patch } = input;
+        await recallDb.updateContact(ctx.user.openId, id, patch);
+        return { success: true } as const;
+      }),
+    delete: protectedProcedure
+      .input(z.object({ id: z.number().int() }))
+      .mutation(async ({ ctx, input }) => {
+        await recallDb.deleteContact(ctx.user.openId, input.id);
+        return { success: true } as const;
+      }),
+  }),
+
+  // -------------------------------------------------------------------------
+  // Aufgaben (immer mit optionalem Projektbezug)
+  // -------------------------------------------------------------------------
+  tasks: router({
+    list: protectedProcedure
+      .input(
+        z
+          .object({
+            status: z.enum(["offen", "erledigt"]).optional(),
+            projectId: z.number().int().nullable().optional(),
+          })
+          .optional()
+      )
+      .query(({ ctx, input }) => recallDb.listTasks(ctx.user.openId, input ?? {})),
+    create: protectedProcedure
+      .input(
+        z.object({
+          title: z.string().min(1).max(300),
+          projectId: z.number().int().nullable().optional(),
+          sourceItemId: z.number().int().nullable().optional(),
+          dueDate: z.string().max(20).nullable().optional(),
+        })
+      )
+      .mutation(({ ctx, input }) => recallDb.createTask(ctx.user.openId, input)),
+    update: protectedProcedure
+      .input(
+        z.object({
+          id: z.number().int(),
+          title: z.string().max(300).optional(),
+          status: z.enum(["offen", "erledigt"]).optional(),
+          dueDate: z.string().max(20).nullable().optional(),
+          projectId: z.number().int().nullable().optional(),
+        })
+      )
+      .mutation(async ({ ctx, input }) => {
+        const { id, ...patch } = input;
+        await recallDb.updateTask(ctx.user.openId, id, patch);
+        return { success: true } as const;
+      }),
+    delete: protectedProcedure
+      .input(z.object({ id: z.number().int() }))
+      .mutation(async ({ ctx, input }) => {
+        await recallDb.deleteTask(ctx.user.openId, input.id);
+        return { success: true } as const;
+      }),
+    /** Aufgaben-Vorschläge aus freiem Text (z. B. einer Notiz). */
+    suggest: protectedProcedure
+      .input(z.object({ content: z.string().min(1).max(20000) }))
+      .mutation(({ input }) => extractTasks(input.content)),
   }),
 
   // -------------------------------------------------------------------------
@@ -198,7 +379,95 @@ export const recallRouter = router({
         await recallDb.deleteItem(ctx.user.openId, input.id);
         return { success: true } as const;
       }),
+
+    /** Datei „reinwerfen": hochladen + als Erinnerung erfassen. */
+    upload: protectedProcedure
+      .input(
+        z.object({
+          fileName: z.string().min(1).max(300),
+          mimeType: z.string().max(128).default("application/octet-stream"),
+          dataBase64: z.string().min(1),
+          note: z.string().max(20000).optional(),
+          projectId: z.number().int().nullable().optional(),
+        })
+      )
+      .mutation(async ({ ctx, input }) => {
+        const buffer = Buffer.from(input.dataBase64, "base64");
+        const safeName = input.fileName.replace(/[^a-zA-Z0-9._-]/g, "_");
+        const key = `recall/${ctx.user.openId}/${Date.now()}-${safeName}`;
+        const { url } = await storagePut(key, buffer, input.mimeType);
+
+        const isImage = input.mimeType.startsWith("image/");
+        // Textgrundlage für KI/Embedding: Dateiname + optionale Notiz.
+        const seed = [input.fileName, input.note ?? ""].filter(Boolean).join("\n");
+        const enriched = await enrichItem(seed, isImage ? "note" : undefined);
+        const { vector, model } = await embedText(
+          buildEmbedText({
+            title: enriched.title,
+            content: seed,
+            tags: enriched.tags,
+            meta: { datei: input.fileName, ...enriched.meta },
+          })
+        );
+
+        return recallDb.insertItem({
+          openId: ctx.user.openId,
+          projectId: input.projectId ?? null,
+          type: enriched.type,
+          sourceType: isImage ? "photo" : "file",
+          title: enriched.title || input.fileName,
+          content: input.note?.trim() || `Datei: ${input.fileName}`,
+          summary: enriched.summary,
+          tags: enriched.tags,
+          meta: { datei: input.fileName, ...enriched.meta },
+          embedding: vector,
+          embeddingModel: model,
+          fileUrl: url,
+          fileName: input.fileName,
+          fileMime: input.mimeType,
+          fileSize: buffer.length,
+        });
+      }),
+
+    /** Inbox-Eintrag einsortieren (Projekt/Kontakt zuordnen, aus der Inbox nehmen). */
+    assign: protectedProcedure
+      .input(
+        z.object({
+          id: z.number().int(),
+          projectId: z.number().int().nullable().optional(),
+          contactId: z.number().int().nullable().optional(),
+          status: z.enum(["inbox", "filed"]).optional(),
+        })
+      )
+      .mutation(async ({ ctx, input }) => {
+        const patch: Record<string, unknown> = { status: input.status ?? "filed" };
+        if (input.projectId !== undefined) patch.projectId = input.projectId;
+        if (input.contactId !== undefined) patch.contactId = input.contactId;
+        await recallDb.updateItem(ctx.user.openId, input.id, patch);
+        return { success: true } as const;
+      }),
   }),
+
+  // -------------------------------------------------------------------------
+  // Inbox – alles Neue landet hier, KI hilft beim Einsortieren
+  // -------------------------------------------------------------------------
+  inbox: protectedProcedure.query(({ ctx }) =>
+    recallDb.listItems(ctx.user.openId, { status: "inbox" })
+  ),
+
+  /** KI-Triage-Vorschlag für einen Inbox-Eintrag (Projekt, Kontakt, Aufgaben, fehlende Infos). */
+  triage: protectedProcedure
+    .input(z.object({ itemId: z.number().int() }))
+    .mutation(async ({ ctx, input }) => {
+      const item = await recallDb.getItem(ctx.user.openId, input.itemId);
+      if (!item) throw new Error("Eintrag nicht gefunden.");
+      const projects = await recallDb.listProjects(ctx.user.openId);
+      const suggestion = await suggestRouting(
+        item.content,
+        projects.map(p => ({ id: p.id, name: p.name }))
+      );
+      return suggestion;
+    }),
 
   // -------------------------------------------------------------------------
   // Semantische Suche
@@ -323,8 +592,16 @@ export const recallRouter = router({
     const byType: Record<string, number> = {};
     for (const t of RECALL_TYPES) byType[t] = 0;
     for (const i of items) byType[i.type] = (byType[i.type] ?? 0) + 1;
+    const inbox = items.filter(i => i.status === "inbox").length;
     const projects = await recallDb.listProjects(ctx.user.openId);
-    return { total: items.length, byType, projects: projects.length };
+    const openTasks = await recallDb.listTasks(ctx.user.openId, { status: "offen" });
+    return {
+      total: items.length,
+      byType,
+      inbox,
+      projects: projects.length,
+      openTasks: openTasks.length,
+    };
   }),
 
   // -------------------------------------------------------------------------
@@ -334,17 +611,26 @@ export const recallRouter = router({
     export: protectedProcedure.query(({ ctx }) =>
       recallDb.exportAll(ctx.user.openId)
     ),
+    /** Export aller Projektinformationen als Markdown (Datenhoheit / DSGVO). */
+    exportMarkdown: protectedProcedure.query(async ({ ctx }) => {
+      const data = await recallDb.exportAll(ctx.user.openId);
+      return { markdown: exportToMarkdown(data) };
+    }),
     import: protectedProcedure
       .input(
-        z.object({
-          version: z.literal(1),
-          exportedAt: z.string(),
-          projects: z.array(z.any()),
-          items: z.array(z.any()),
-        })
+        z
+          .object({
+            version: z.number().optional(),
+            exportedAt: z.string().optional(),
+            projects: z.array(z.any()).optional(),
+            items: z.array(z.any()).optional(),
+            contacts: z.array(z.any()).optional(),
+            tasks: z.array(z.any()).optional(),
+          })
+          .passthrough()
       )
       .mutation(({ ctx, input }) =>
-        recallDb.importAll(ctx.user.openId, input as recallDb.RecallExport)
+        recallDb.importAll(ctx.user.openId, input as Partial<recallDb.RecallExport>)
       ),
   }),
 });

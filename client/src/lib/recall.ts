@@ -70,6 +70,87 @@ export function typeMeta(type: string): RecallTypeMeta {
   return RECALL_TYPE_META[(type as RecallType)] ?? RECALL_TYPE_META.note;
 }
 
+// --- Gemeinsame Typen (Client-Sicht auf die Server-Daten) --------------------
+export interface RecallItem {
+  id: number;
+  projectId: number | null;
+  contactId?: number | null;
+  type: string;
+  status?: "inbox" | "filed";
+  sourceType?: string;
+  title: string | null;
+  content: string;
+  summary: string | null;
+  tags: string[] | null;
+  meta: Record<string, unknown> | null;
+  fileUrl?: string | null;
+  fileName?: string | null;
+  fileMime?: string | null;
+  pinned: boolean;
+  archivedAt: string | Date | null;
+  createdAt: string | Date;
+  updatedAt: string | Date;
+  score?: number;
+}
+
+export interface RecallProject {
+  id: number;
+  name: string;
+  description: string | null;
+  color: string | null;
+  status?: string;
+  customerContactId?: number | null;
+  material?: string | null;
+  process?: string | null;
+  dueDate?: string | null;
+}
+
+export type ContactKind = "kunde" | "lieferant" | "kontakt";
+
+export interface RecallContact {
+  id: number;
+  name: string;
+  kind: ContactKind;
+  company: string | null;
+  email: string | null;
+  phone: string | null;
+  notes: string | null;
+}
+
+export interface RecallTask {
+  id: number;
+  projectId: number | null;
+  sourceItemId: number | null;
+  title: string;
+  status: "offen" | "erledigt";
+  dueDate: string | null;
+  createdAt: string | Date;
+}
+
+export const CONTACT_KIND_LABEL: Record<ContactKind, string> = {
+  kunde: "Kunde",
+  lieferant: "Lieferant",
+  kontakt: "Kontakt",
+};
+
+export const PROJECT_STATUS_LABEL: Record<string, string> = {
+  aktiv: "Aktiv",
+  anfrage: "Anfrage",
+  angebot: "Angebot",
+  produktion: "Produktion",
+  erledigt: "Erledigt",
+  archiviert: "Archiviert",
+};
+
+export const PROJECT_STATUS_ORDER = [
+  "aktiv",
+  "anfrage",
+  "angebot",
+  "produktion",
+  "erledigt",
+  "archiviert",
+];
+
 export function formatRelativeDate(value: string | Date | null | undefined): string {
   if (!value) return "";
   const d = typeof value === "string" ? new Date(value) : value;

@@ -10,7 +10,10 @@ import {
   formatRelativeDate,
   typeMeta,
   type RecallType,
+  type RecallItem,
+  type RecallProject as Project,
 } from "@/lib/recall";
+import { ContactsView, InboxView, ProjectsView, TasksView } from "@/pages/recall/sections";
 import {
   isDriveConfigured,
   loadBackupFromDrive,
@@ -67,30 +70,17 @@ import {
   CloudDownload,
   Loader2,
   Lightbulb,
+  Inbox,
+  ListTodo,
+  Users,
+  Mic,
+  MicOff,
+  Paperclip,
+  FileText,
+  Notebook,
 } from "lucide-react";
 
-type RecallItem = {
-  id: number;
-  projectId: number | null;
-  type: string;
-  title: string | null;
-  content: string;
-  summary: string | null;
-  tags: string[] | null;
-  meta: Record<string, unknown> | null;
-  pinned: boolean;
-  archivedAt: string | Date | null;
-  createdAt: string | Date;
-  updatedAt: string | Date;
-  score?: number;
-};
-
-type Project = {
-  id: number;
-  name: string;
-  description: string | null;
-  color: string | null;
-};
+type TabKey = "capture" | "inbox" | "tasks" | "contacts" | "projects";
 
 const today = () => {
   const d = new Date();
@@ -98,6 +88,58 @@ const today = () => {
     d.getDate()
   ).padStart(2, "0")}`;
 };
+
+/** Liest eine Datei als reinen Base64-String (ohne data:-Präfix). */
+function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result);
+      const comma = result.indexOf(",");
+      resolve(comma >= 0 ? result.slice(comma + 1) : result);
+    };
+    reader.onerror = () => reject(new Error("Datei konnte nicht gelesen werden."));
+    reader.readAsDataURL(file);
+  });
+}
+
+/** Spracheingabe über die Web-Speech-API (sofern der Browser sie unterstützt). */
+function useVoiceInput(onText: (t: string) => void) {
+  const [listening, setListening] = useState(false);
+  const recognitionRef = useRef<any>(null);
+  const SR =
+    typeof window !== "undefined"
+      ? (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
+      : undefined;
+  const supported = Boolean(SR);
+
+  const toggle = () => {
+    if (!supported) return;
+    if (listening) {
+      recognitionRef.current?.stop();
+      setListening(false);
+      return;
+    }
+    const rec = new SR();
+    rec.lang = "de-DE";
+    rec.interimResults = false;
+    rec.continuous = true;
+    rec.onresult = (event: any) => {
+      let transcript = "";
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        transcript += event.results[i][0].transcript;
+      }
+      if (transcript.trim()) onText(transcript.trim());
+    };
+    rec.onend = () => setListening(false);
+    rec.onerror = () => setListening(false);
+    recognitionRef.current = rec;
+    rec.start();
+    setListening(true);
+  };
+
+  return { supported, listening, toggle };
+}
 
 // ---------------------------------------------------------------------------
 // Seite mit Login-Gate
@@ -133,6 +175,7 @@ export default function RecallPage() {
 function RecallApp() {
   const utils = trpc.useUtils();
 
+  const [tab, setTab] = useState<TabKey>("capture");
   const [activeType, setActiveType] = useState<RecallType | "all">("all");
   const [projectFilter, setProjectFilter] = useState<number | null>(null);
 
@@ -221,6 +264,15 @@ function RecallApp() {
         </div>
       </div>
 
+      <TabBar tab={tab} setTab={setTab} stats={stats.data} />
+
+      {tab === "inbox" && <InboxView />}
+      {tab === "tasks" && <TasksView projects={projects} />}
+      {tab === "contacts" && <ContactsView />}
+      {tab === "projects" && <ProjectsView projects={projects} />}
+
+      {tab === "capture" && (
+        <>
       {/* Quick-Capture */}
       <QuickCapture projects={projects} onSaved={invalidateAll} />
 
@@ -340,6 +392,8 @@ function RecallApp() {
           ))}
         </div>
       )}
+        </>
+      )}
 
       {/* Dialoge */}
       {editItem && (
@@ -374,7 +428,12 @@ function QuickCapture({ projects, onSaved }: { projects: Project[]; onSaved: () 
   const [text, setText] = useState("");
   const [typeHint, setTypeHint] = useState<"auto" | RecallType>("auto");
   const [projectId, setProjectId] = useState<number | null>(null);
+  const [dragOver, setDragOver] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
   const create = trpc.recall.items.create.useMutation();
+  const upload = trpc.recall.items.upload.useMutation();
+  const voice = useVoiceInput(t => setText(prev => (prev ? prev + " " : "") + t));
 
   const submit = async () => {
     const content = text.trim();
@@ -393,8 +452,46 @@ function QuickCapture({ projects, onSaved }: { projects: Project[]; onSaved: () 
     }
   };
 
+  const handleFiles = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setUploading(true);
+    try {
+      for (const file of Array.from(files)) {
+        const dataBase64 = await fileToBase64(file);
+        await upload.mutateAsync({
+          fileName: file.name,
+          mimeType: file.type || "application/octet-stream",
+          dataBase64,
+          note: text.trim() || undefined,
+          projectId,
+        });
+      }
+      setText("");
+      onSaved();
+      toast.success(`${files.length} Datei(en) reingeworfen – landen in der Inbox.`);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Upload fehlgeschlagen.");
+    } finally {
+      setUploading(false);
+    }
+  };
+
   return (
-    <Card className="border-2 border-[var(--fabrica-red)]/20 shadow-sm">
+    <Card
+      className={`border-2 shadow-sm transition ${
+        dragOver ? "border-[var(--fabrica-red)] bg-[var(--fabrica-red)]/5" : "border-[var(--fabrica-red)]/20"
+      }`}
+      onDragOver={e => {
+        e.preventDefault();
+        setDragOver(true);
+      }}
+      onDragLeave={() => setDragOver(false)}
+      onDrop={e => {
+        e.preventDefault();
+        setDragOver(false);
+        handleFiles(e.dataTransfer.files);
+      }}
+    >
       <CardContent className="space-y-3 p-4">
         <Textarea
           value={text}
@@ -402,10 +499,43 @@ function QuickCapture({ projects, onSaved }: { projects: Project[]; onSaved: () 
           onKeyDown={e => {
             if ((e.metaKey || e.ctrlKey) && e.key === "Enter") submit();
           }}
-          placeholder="Was willst du festhalten? Einfach reinschreiben – egal wie roh. Z. B. Mark Two: Onyx + Glasfaser, 0,1 mm, Halterung hält jetzt, vorher gebrochen."
+          placeholder="Einfach reinwerfen – Text, Sprache oder Datei per Drag & Drop. Egal wie roh. Z. B. Mark Two: Onyx + Glasfaser, 0,1 mm, Halterung hält jetzt, vorher gebrochen."
           className="min-h-[90px] resize-y border-0 bg-muted/40 text-base focus-visible:ring-1"
         />
         <div className="flex flex-wrap items-center gap-2">
+          <input
+            ref={fileRef}
+            type="file"
+            multiple
+            className="hidden"
+            onChange={e => {
+              handleFiles(e.target.files);
+              e.target.value = "";
+            }}
+          />
+          <Button
+            type="button"
+            variant="outline"
+            size="icon"
+            className="h-9 w-9"
+            title="Datei anhängen"
+            onClick={() => fileRef.current?.click()}
+            disabled={uploading}
+          >
+            {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Paperclip className="h-4 w-4" />}
+          </Button>
+          {voice.supported && (
+            <Button
+              type="button"
+              variant={voice.listening ? "default" : "outline"}
+              size="icon"
+              className="h-9 w-9"
+              title={voice.listening ? "Aufnahme stoppen" : "Sprachnotiz"}
+              onClick={voice.toggle}
+            >
+              {voice.listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+            </Button>
+          )}
           <Select value={typeHint} onValueChange={v => setTypeHint(v as "auto" | RecallType)}>
             <SelectTrigger className="h-9 w-[200px]">
               <SelectValue />
@@ -515,6 +645,64 @@ function ResurfaceStrip({
           );
         })}
       </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Tab-Navigation
+// ---------------------------------------------------------------------------
+type StatsData = {
+  total: number;
+  byType: Record<string, number>;
+  inbox: number;
+  projects: number;
+  openTasks: number;
+};
+
+function TabBar({
+  tab,
+  setTab,
+  stats,
+}: {
+  tab: TabKey;
+  setTab: (t: TabKey) => void;
+  stats?: StatsData;
+}) {
+  const tabs: Array<{ key: TabKey; label: string; icon: React.ReactNode; badge?: number }> = [
+    { key: "capture", label: "Aufnehmen", icon: <Notebook className="h-4 w-4" /> },
+    { key: "inbox", label: "Inbox", icon: <Inbox className="h-4 w-4" />, badge: stats?.inbox },
+    { key: "tasks", label: "Aufgaben", icon: <ListTodo className="h-4 w-4" />, badge: stats?.openTasks },
+    { key: "projects", label: "Projekte", icon: <FolderKanban className="h-4 w-4" />, badge: stats?.projects },
+    { key: "contacts", label: "Kontakte", icon: <Users className="h-4 w-4" /> },
+  ];
+  return (
+    <div className="mb-5 flex flex-wrap gap-1 border-b">
+      {tabs.map(t => (
+        <button
+          key={t.key}
+          onClick={() => setTab(t.key)}
+          className={`-mb-px flex items-center gap-1.5 border-b-2 px-3 py-2 text-sm font-medium transition ${
+            tab === t.key
+              ? "border-[var(--fabrica-red)] text-[var(--fabrica-red)]"
+              : "border-transparent text-muted-foreground hover:text-foreground"
+          }`}
+        >
+          {t.icon}
+          {t.label}
+          {typeof t.badge === "number" && t.badge > 0 && (
+            <span
+              className={`rounded-full px-1.5 text-xs ${
+                t.key === "inbox"
+                  ? "bg-[var(--fabrica-red)] text-white"
+                  : "bg-muted text-muted-foreground"
+              }`}
+            >
+              {t.badge}
+            </span>
+          )}
+        </button>
+      ))}
     </div>
   );
 }
