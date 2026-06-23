@@ -39,6 +39,8 @@ const Laserschneiden = lazy(() => import("@/pages/cnc/Laserschneiden"));
 const Kalkulator = lazy(() => import("@/pages/Kalkulator"));
 // Kilometerabrechnung (intern, login-geschützt)
 const Kilometerabrechnung = lazy(() => import("@/pages/Kilometerabrechnung"));
+// Recall – Projektgedächtnis (intern, login-geschützt)
+const Recall = lazy(() => import("@/pages/Recall"));
 // Admin
 const AdminOverview = lazy(() => import("@/pages/admin/AdminOverview"));
 const PreisAdmin = lazy(() => import("@/pages/admin/PreisAdmin"));
@@ -96,6 +98,8 @@ function Router() {
         <Route path="/kalkulator" component={Kalkulator} />
         {/* Kilometerabrechnung */}
         <Route path="/kilometerabrechnung" component={Kilometerabrechnung} />
+        {/* Recall – Projektgedächtnis */}
+        <Route path="/recall" component={Recall} />
         {/* Admin */}
         <Route path="/admin" component={AdminOverview} />
         <Route path="/admin/preise" component={PreisAdmin} />

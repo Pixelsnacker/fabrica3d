@@ -1,4 +1,4 @@
-import { decimal, int, mysqlEnum, mysqlTable, text, timestamp, varchar } from "drizzle-orm/mysql-core";
+import { boolean, decimal, int, json, mysqlEnum, mysqlTable, text, timestamp, varchar } from "drizzle-orm/mysql-core";
 
 /**
  * Core user table backing auth flow.
@@ -81,3 +81,70 @@ export const siteImages = mysqlTable("site_images", {
 });
 export type SiteImage = typeof siteImages.$inferSelect;
 export type InsertSiteImage = typeof siteImages.$inferInsert;
+
+/**
+ * Recall – das projektbezogene Wissens-/Gedächtnis-System für 3D-Druck & Fertigung.
+ *
+ * Idee (à la Recall.ai, aber fertigungsbezogen und ADS-freundlich):
+ * Nutzer erfassen mit minimaler Reibung Gedanken, Lessons-Learned, Druckjob-
+ * Einstellungen, Material- und Lieferantenwissen. Die KI fasst zusammen,
+ * verschlagwortet und erzeugt ein Embedding; gesucht wird semantisch
+ * (Cosine-Similarity über die gespeicherten Embeddings).
+ */
+
+/** Optionale Projekt-Container, um Erinnerungen zu bündeln. */
+export const recallProjects = mysqlTable("recall_projects", {
+  id: int("id").autoincrement().primaryKey(),
+  /** Besitzer (Manus OAuth openId) – jede Erinnerung gehört genau einem Nutzer. */
+  openId: varchar("openId", { length: 64 }).notNull(),
+  name: varchar("name", { length: 200 }).notNull(),
+  description: text("description"),
+  /** Frei wählbare Akzentfarbe (Hex), nur für die Darstellung. */
+  color: varchar("color", { length: 20 }),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+export type RecallProject = typeof recallProjects.$inferSelect;
+export type InsertRecallProject = typeof recallProjects.$inferInsert;
+
+/** Die einzelne „Erinnerung" – der Kern des Systems. */
+export const recallItems = mysqlTable("recall_items", {
+  id: int("id").autoincrement().primaryKey(),
+  /** Besitzer (Manus OAuth openId). */
+  openId: varchar("openId", { length: 64 }).notNull(),
+  /** Optionale Projektzuordnung. */
+  projectId: int("projectId"),
+  /**
+   * Art der Erinnerung – steuert Icon, Filter und KI-Aufbereitung.
+   * note     = Notiz / Idee / Quick-Capture
+   * lesson   = Fehler & Lessons-Learned
+   * material = Material- & Werkstoffwissen
+   * supplier = Lieferant / Bezugsquelle / Kontakt
+   * printjob = Druckjob & Einstellungen
+   */
+  type: mysqlEnum("type", ["note", "lesson", "material", "supplier", "printjob"]).default("note").notNull(),
+  /** Kurzer Titel (von der KI vorgeschlagen, vom Nutzer überschreibbar). */
+  title: varchar("title", { length: 300 }),
+  /** Der Rohtext, so wie der Nutzer ihn erfasst hat. */
+  content: text("content").notNull(),
+  /** KI-Zusammenfassung in 1–2 Sätzen. */
+  summary: text("summary"),
+  /** KI-/Nutzer-Schlagworte (string[]). */
+  tags: json("tags").$type<string[]>(),
+  /** Flexible, typabhängige Strukturfelder (z. B. Druckjob-Settings). */
+  meta: json("meta").$type<Record<string, unknown>>(),
+  /** Vektor-Embedding (number[]) für die semantische Suche. */
+  embedding: json("embedding").$type<number[]>(),
+  /** Anzahl der Dimensionen + Provider, um inkompatible Embeddings zu erkennen. */
+  embeddingModel: varchar("embeddingModel", { length: 64 }),
+  /** Angeheftet = bleibt oben, taucht bevorzugt wieder auf. */
+  pinned: boolean("pinned").default(false).notNull(),
+  /** Wenn gesetzt: archiviert (aus der normalen Ansicht ausgeblendet). */
+  archivedAt: timestamp("archivedAt"),
+  /** Wann die Erinnerung zuletzt aktiv „aufgetaucht" ist (für Spaced-Recall). */
+  lastSurfacedAt: timestamp("lastSurfacedAt"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+export type RecallItem = typeof recallItems.$inferSelect;
+export type InsertRecallItem = typeof recallItems.$inferInsert;
