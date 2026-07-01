@@ -2,15 +2,18 @@
  * Adresssuche und Streckenberechnung über kostenlose OpenStreetMap-Dienste –
  * ohne API-Key. Läuft vollständig im Browser.
  *
- *  - Nominatim  → Adress-Autocomplete / Geocoding
- *  - OSRM       → Fahrstrecke (Auto) zwischen zwei Koordinaten
+ *  - Photon (komoot)  → Adress-/Namenssuche (Autocomplete, auch Firmen/POIs)
+ *  - OSRM             → Fahrstrecke (Auto) zwischen zwei Koordinaten
  *
- * Hinweis: Die öffentlichen Demo-Server haben Fair-Use-Limits (ca. 1 Anfrage/s).
+ * Hinweis: Die öffentlichen Demo-Server haben Fair-Use-Limits.
  * Für den persönlichen Gebrauch reicht das problemlos.
  */
 
-const NOMINATIM = "https://nominatim.openstreetmap.org";
+const PHOTON = "https://photon.komoot.io/api";
 const OSRM = "https://router.project-osrm.org";
+
+// Ungefährer Mittelpunkt Deutschlands – bevorzugt deutsche Treffer.
+const BIAS = { lat: 51.1, lon: 10.4 };
 
 export interface GeoSuggestion {
   description: string;
@@ -18,10 +21,43 @@ export interface GeoSuggestion {
   lon: number;
 }
 
-interface NominatimResult {
-  display_name: string;
-  lat: string;
-  lon: string;
+interface PhotonProps {
+  name?: string;
+  street?: string;
+  housenumber?: string;
+  postcode?: string;
+  city?: string;
+  town?: string;
+  village?: string;
+  district?: string;
+  state?: string;
+  country?: string;
+}
+
+interface PhotonFeature {
+  geometry: { coordinates: [number, number] }; // [lon, lat]
+  properties: PhotonProps;
+}
+
+/** Baut aus den Photon-Feldern eine gut lesbare Adresszeile. */
+function buildLabel(p: PhotonProps): string {
+  const street = [p.street, p.housenumber].filter(Boolean).join(" ").trim();
+  const city = [p.postcode, p.city || p.town || p.village || p.district]
+    .filter(Boolean)
+    .join(" ")
+    .trim();
+
+  const parts: string[] = [];
+  if (p.name) parts.push(p.name);
+  if (street && street !== p.name) parts.push(street);
+  if (city) parts.push(city);
+  if (p.country && p.country !== "Deutschland" && p.country !== "Germany")
+    parts.push(p.country);
+
+  // Falls gar nichts zusammenkam, wenigstens den Namen/Ort zeigen
+  if (parts.length === 0)
+    return p.name || p.city || p.state || p.country || "Unbekannt";
+  return parts.join(", ");
 }
 
 /** Adressvorschläge zu einem Suchbegriff (für das Autocomplete). */
@@ -29,24 +65,30 @@ export async function searchAddresses(
   query: string,
   signal?: AbortSignal
 ): Promise<GeoSuggestion[]> {
-  const url = new URL(`${NOMINATIM}/search`);
-  url.searchParams.set("format", "jsonv2");
-  url.searchParams.set("addressdetails", "0");
-  url.searchParams.set("limit", "6");
-  url.searchParams.set("countrycodes", "de");
+  const url = new URL(PHOTON);
   url.searchParams.set("q", query);
+  url.searchParams.set("lang", "de");
+  url.searchParams.set("limit", "8");
+  url.searchParams.set("lat", String(BIAS.lat));
+  url.searchParams.set("lon", String(BIAS.lon));
 
-  const res = await fetch(url.toString(), {
-    signal,
-    headers: { "Accept-Language": "de" },
-  });
+  const res = await fetch(url.toString(), { signal });
   if (!res.ok) throw new Error(`Adresssuche fehlgeschlagen (${res.status}).`);
-  const data = (await res.json()) as NominatimResult[];
-  return data.map(r => ({
-    description: r.display_name,
-    lat: Number(r.lat),
-    lon: Number(r.lon),
-  }));
+  const data = (await res.json()) as { features?: PhotonFeature[] };
+
+  const seen = new Set<string>();
+  const out: GeoSuggestion[] = [];
+  for (const f of data.features ?? []) {
+    const description = buildLabel(f.properties);
+    if (seen.has(description)) continue;
+    seen.add(description);
+    out.push({
+      description,
+      lon: f.geometry.coordinates[0],
+      lat: f.geometry.coordinates[1],
+    });
+  }
+  return out;
 }
 
 /** Erste passende Koordinate zu einer Adresse (Geocoding). */
