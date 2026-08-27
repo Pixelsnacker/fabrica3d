@@ -1,12 +1,26 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { usePageMeta } from '@/hooks/usePageMeta';
 import PageLayout from '@/components/PageLayout';
 import { trpc } from '@/lib/trpc';
 import {
   Calculator, ChevronRight, AlertTriangle, CheckCircle,
-  Clock, Euro, Zap, Info, Mail, RotateCcw, TrendingUp
+  Clock, Zap, Info, Mail, RotateCcw, TrendingUp, Upload, FileCheck2, Ruler, Layers3, X
 } from 'lucide-react';
+
+const MAX_ANALYSIS_FILE_SIZE = 20 * 1024 * 1024;
+const ANALYSABLE_EXTENSIONS = ['stl', 'obj', 'stp', 'step'];
+
+type FileAnalysis = {
+  fileName: string;
+  format: 'stl' | 'obj' | 'step';
+  dimensionsMm: { x: number; y: number; z: number };
+  volumeCm3: number;
+  triangleCount: number;
+  meshCount: number;
+  analysisSource: 'mesh' | 'cad';
+  warnings: string[];
+};
 
 const PROCESSES_DE = [
   { group: '3D-Druck', options: [
@@ -103,7 +117,7 @@ interface FormState {
   infillPercent: string;
   postProcessing: string[];
   description: string;
-  inputMode: 'dimensions' | 'volume';
+  inputMode: 'file' | 'dimensions' | 'volume';
 }
 
 const defaultForm: FormState = {
@@ -118,7 +132,7 @@ const defaultForm: FormState = {
   infillPercent: '20',
   postProcessing: [],
   description: '',
-  inputMode: 'dimensions',
+  inputMode: 'file',
 };
 
 function ConfidenceBadge({ level, lang }: { level: 'low' | 'medium' | 'high'; lang: string }) {
@@ -143,6 +157,9 @@ function ConfidenceBadge({ level, lang }: { level: 'low' | 'medium' | 'high'; la
 export default function Kalkulator() {
   const { lang, t } = useLanguage();
   const [form, setForm] = useState<FormState>(defaultForm);
+  const [fileAnalysis, setFileAnalysis] = useState<FileAnalysis | null>(null);
+  const [analysisError, setAnalysisError] = useState('');
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [result, setResult] = useState<null | {
     costMin: number; costMax: number; currency: string;
     deliveryDays: number; deliveryDaysMax: number;
@@ -165,6 +182,20 @@ export default function Kalkulator() {
   const estimateMutation = trpc.calculator.estimate.useMutation({
     onSuccess: (data) => setResult(data),
   });
+  const analyseFileMutation = trpc.calculator.analyseFile.useMutation({
+    onSuccess: (data) => {
+      setFileAnalysis(data);
+      setAnalysisError('');
+      setResult(null);
+    },
+    onError: () => {
+      setFileAnalysis(null);
+      setAnalysisError(t(
+        'Die Datei konnte nicht ausgewertet werden. Bitte prüfen Sie das Format oder nutzen Sie die manuelle Eingabe.',
+        'The file could not be analysed. Please check the format or use manual entry.'
+      ));
+    },
+  });
 
   const processes = lang === 'en' ? PROCESSES_EN : PROCESSES_DE;
   const postProcessingOptions = lang === 'en' ? POST_PROCESSING_EN : POST_PROCESSING_DE;
@@ -176,6 +207,37 @@ export default function Kalkulator() {
   const handleProcessChange = (value: string) => {
     setForm(f => ({ ...f, process: value, material: '' }));
     setResult(null);
+  };
+
+  const handleModelFile = (file: File | undefined) => {
+    if (!file) return;
+    const extension = file.name.toLowerCase().split('.').pop() ?? '';
+    setAnalysisError('');
+    setResult(null);
+
+    if (!ANALYSABLE_EXTENSIONS.includes(extension)) {
+      setFileAnalysis(null);
+      setAnalysisError(t('Bitte wählen Sie eine STL-, OBJ- oder STEP/STP-Datei.', 'Please select an STL, OBJ or STEP/STP file.'));
+      return;
+    }
+    if (file.size > MAX_ANALYSIS_FILE_SIZE) {
+      setFileAnalysis(null);
+      setAnalysisError(t('Die Datei ist zu groß. Für die Sofortanalyse sind maximal 20 MB möglich.', 'The file is too large. The instant analysis supports files up to 20 MB.'));
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onerror = () => setAnalysisError(t('Die Datei konnte nicht gelesen werden.', 'The file could not be read.'));
+    reader.onload = () => {
+      const dataUrl = String(reader.result ?? '');
+      const contentBase64 = dataUrl.split(',')[1];
+      if (!contentBase64) {
+        setAnalysisError(t('Die Datei konnte nicht gelesen werden.', 'The file could not be read.'));
+        return;
+      }
+      analyseFileMutation.mutate({ fileName: file.name, contentBase64 });
+    };
+    reader.readAsDataURL(file);
   };
 
   const togglePostProcessing = (item: string) => {
@@ -201,6 +263,13 @@ export default function Kalkulator() {
       description: form.description || undefined,
     };
 
+    if (fileAnalysis) input.fileAnalysis = fileAnalysis;
+
+    if (form.inputMode === 'file' && !fileAnalysis) {
+      setAnalysisError(t('Bitte wählen und analysieren Sie zuerst eine CAD-Datei oder wechseln Sie zur manuellen Eingabe.', 'Please select and analyse a CAD file first, or switch to manual entry.'));
+      return;
+    }
+
     if (form.inputMode === 'volume' && form.volumeCm3) {
       input.volumeCm3 = parseFloat(form.volumeCm3);
     } else if (form.sizeX && form.sizeY && form.sizeZ) {
@@ -218,8 +287,11 @@ export default function Kalkulator() {
 
   const reset = () => {
     setForm(defaultForm);
+    setFileAnalysis(null);
+    setAnalysisError('');
     setResult(null);
     estimateMutation.reset();
+    analyseFileMutation.reset();
   };
 
   const mailtoLink = result
@@ -227,8 +299,8 @@ export default function Kalkulator() {
         t('Verbindliches Angebot: ', 'Binding Quote: ') + form.process
       )}&body=${encodeURIComponent(
         t(
-          `Guten Tag,\n\nbitte erstellen Sie mir ein verbindliches Angebot für:\n\nVerfahren: ${form.process}\nMaterial: ${form.material}\nMenge: ${form.quantity} Stück\nGeschätzte Kosten: ${result.costMin}–${result.costMax} €\n\nMit freundlichen Grüßen`,
-          `Dear Fabrica team,\n\nPlease provide a binding quote for:\n\nProcess: ${form.process}\nMaterial: ${form.material}\nQuantity: ${form.quantity} pcs\nEstimated cost: €${result.costMin}–${result.costMax}\n\nKind regards`
+          `Guten Tag,\n\nbitte erstellen Sie mir ein verbindliches Angebot für:\n\nVerfahren: ${form.process}\nMaterial: ${form.material}\nMenge: ${form.quantity} Stück\nUnverbindlicher Fertigungsrahmen: ab ${result.costMin} € netto, zuzüglich Versand\n${fileAnalysis ? `CAD-Datei analysiert: ${fileAnalysis.fileName}\n` : ''}\nMit freundlichen Grüßen`,
+          `Dear Fabrica team,\n\nPlease provide a binding quote for:\n\nProcess: ${form.process}\nMaterial: ${form.material}\nQuantity: ${form.quantity} pcs\nNon-binding manufacturing reference: from €${result.costMin} net, plus shipping\n${fileAnalysis ? `CAD file analysed: ${fileAnalysis.fileName}\n` : ''}\nKind regards`
         )
       )}`
     : 'mailto:kontakt@fabrica3d.eu';
@@ -258,12 +330,12 @@ export default function Kalkulator() {
           </h1>
           <p className="text-lg text-white/80 max-w-2xl leading-relaxed">
             {t(
-              'Erhalten Sie in Sekunden eine präzise Kostenschätzung für Ihr 3D-Druck- oder CNC-Projekt. Geben Sie Ihre Parameter ein – unser System F3 kalkuliert einen realistischen Preisrahmen.',
-              'Get a precise cost estimate for your 3D printing or CNC project in seconds. Enter your parameters – our F3 system calculates a realistic price range.'
+              'Laden Sie Ihre CAD-Datei hoch. System F3 wertet Volumen und Abmessungen aus und erstellt einen unverbindlichen Fertigungsrahmen für Ihr 3D-Druck- oder CNC-Projekt.',
+              'Upload your CAD file. System F3 evaluates volume and dimensions to create a non-binding manufacturing reference for your 3D printing or CNC project.'
             )}
           </p>
           <div className="flex flex-wrap gap-4 mt-6 text-sm text-white/60">
-            <span className="flex items-center gap-1.5"><Zap size={14} className="text-yellow-400" /> {t('Sofortige Schätzung', 'Instant estimate')}</span>
+            <span className="flex items-center gap-1.5"><Zap size={14} className="text-yellow-400" /> {t('Dateibasierte Auswertung', 'File-based analysis')}</span>
             <span className="flex items-center gap-1.5"><CheckCircle size={14} className="text-green-400" /> {t('Alle Verfahren', 'All processes')}</span>
             <span className="flex items-center gap-1.5"><Info size={14} className="text-blue-400" /> {t('Unverbindlich', 'Non-binding')}</span>
           </div>
@@ -275,10 +347,97 @@ export default function Kalkulator() {
           {/* Form */}
           <div className="lg:col-span-3">
             <form onSubmit={handleSubmit} className="space-y-6">
+              {/* CAD file analysis */}
+              <div className="bg-white rounded-xl border p-6 shadow-sm">
+                <div className="flex items-start justify-between gap-4 mb-4">
+                  <div>
+                    <h2 className="font-bold text-lg" style={{ color: 'var(--fabrica-anthrazit)' }}>
+                      1. {t('CAD-Datei auswerten', 'Analyse CAD File')}
+                    </h2>
+                    <p className="text-sm text-gray-500 mt-1">
+                      {t('STL, OBJ oder STEP/STP · Die Geometrie wird als Basis für Ihren Richtwert verwendet.', 'STL, OBJ or STEP/STP · Geometry is used as the basis for your reference value.')}
+                    </p>
+                  </div>
+                  <span className="shrink-0 rounded-full px-2.5 py-1 text-xs font-bold bg-green-50 text-green-700 border border-green-200">
+                    {t('Empfohlen', 'Recommended')}
+                  </span>
+                </div>
+
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".stl,.obj,.stp,.step"
+                  className="hidden"
+                  onChange={(event) => handleModelFile(event.target.files?.[0])}
+                />
+
+                {!fileAnalysis && !analyseFileMutation.isPending && (
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="w-full rounded-xl border-2 border-dashed border-gray-200 px-5 py-7 text-center transition-colors hover:border-gray-400 hover:bg-gray-50"
+                  >
+                    <Upload size={30} className="mx-auto mb-2 text-gray-400" />
+                    <span className="block font-semibold text-gray-700">{t('CAD-Datei auswählen', 'Select CAD file')}</span>
+                    <span className="mt-1 block text-xs text-gray-400">{t('Max. 20 MB für die Sofortanalyse', 'Max. 20 MB for instant analysis')}</span>
+                  </button>
+                )}
+
+                {analyseFileMutation.isPending && (
+                  <div className="rounded-xl border border-blue-100 bg-blue-50 px-5 py-6 text-center">
+                    <div className="mx-auto mb-3 h-6 w-6 animate-spin rounded-full border-2 border-blue-200 border-t-blue-600" />
+                    <p className="font-semibold text-blue-800">{t('CAD-Geometrie wird ausgewertet …', 'CAD geometry is being analysed …')}</p>
+                    <p className="mt-1 text-xs text-blue-600">{t('Volumen und Abmessungen werden ermittelt.', 'Volume and dimensions are being determined.')}</p>
+                  </div>
+                )}
+
+                {fileAnalysis && (
+                  <div className="rounded-xl border border-green-200 bg-green-50 p-4">
+                    <div className="flex items-start gap-3">
+                      <FileCheck2 size={22} className="mt-0.5 shrink-0 text-green-600" />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate font-bold text-green-900">{fileAnalysis.fileName}</p>
+                        <p className="mt-0.5 text-xs text-green-700">
+                          {fileAnalysis.format.toUpperCase()} · {fileAnalysis.analysisSource === 'cad' ? t('CAD-Auswertung', 'CAD analysis') : t('Mesh-Auswertung', 'Mesh analysis')}
+                        </p>
+                        <div className="mt-3 grid grid-cols-1 gap-2 text-sm sm:grid-cols-3">
+                          <span className="flex items-center gap-1.5 text-green-800"><Ruler size={14} /> {fileAnalysis.dimensionsMm.x.toFixed(1)} × {fileAnalysis.dimensionsMm.y.toFixed(1)} × {fileAnalysis.dimensionsMm.z.toFixed(1)} mm</span>
+                          <span className="flex items-center gap-1.5 text-green-800"><Layers3 size={14} /> {fileAnalysis.volumeCm3.toFixed(2)} cm³</span>
+                          <span className="text-green-800">{fileAnalysis.triangleCount.toLocaleString('de-DE')} {t('Dreiecke', 'triangles')}</span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => { setFileAnalysis(null); setResult(null); if (fileInputRef.current) fileInputRef.current.value = ''; }}
+                        className="rounded p-1 text-green-700 transition-colors hover:bg-green-100"
+                        aria-label={t('Datei entfernen', 'Remove file')}
+                      >
+                        <X size={18} />
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {analysisError && (
+                  <div className="mt-3 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+                    <AlertTriangle size={16} className="mt-0.5 shrink-0" />
+                    <span>{analysisError}</span>
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={() => { setForm((current) => ({ ...current, inputMode: current.inputMode === 'file' ? 'dimensions' : 'file' })); setAnalysisError(''); }}
+                  className="mt-4 text-sm font-semibold underline underline-offset-4"
+                  style={{ color: 'var(--fabrica-red)' }}
+                >
+                  {form.inputMode === 'file' ? t('Ohne Datei fortfahren – Maße manuell eingeben', 'Continue without a file – enter dimensions manually') : t('Stattdessen CAD-Datei auswerten', 'Analyse a CAD file instead')}
+                </button>
+              </div>
+
               {/* Process Selection */}
               <div className="bg-white rounded-xl border p-6 shadow-sm">
                 <h2 className="font-bold text-lg mb-4" style={{ color: 'var(--fabrica-anthrazit)' }}>
-                  1. {t('Fertigungsverfahren', 'Manufacturing Process')}
+                  2. {t('Fertigungsverfahren', 'Manufacturing Process')}
                 </h2>
                 <div className="space-y-3">
                   {processes.map(group => (
@@ -310,7 +469,7 @@ export default function Kalkulator() {
               {form.process && (
                 <div className="bg-white rounded-xl border p-6 shadow-sm">
                   <h2 className="font-bold text-lg mb-4" style={{ color: 'var(--fabrica-anthrazit)' }}>
-                    2. {t('Material', 'Material')}
+                    3. {t('Material', 'Material')}
                   </h2>
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                     {materials.map(mat => (
@@ -332,11 +491,51 @@ export default function Kalkulator() {
                 </div>
               )}
 
-              {/* Dimensions / Volume */}
-              {form.process && !isService && (
+              {/* Quantity and infill when a model file provides geometry */}
+              {form.process && !isService && form.inputMode === 'file' && (
                 <div className="bg-white rounded-xl border p-6 shadow-sm">
                   <h2 className="font-bold text-lg mb-4" style={{ color: 'var(--fabrica-anthrazit)' }}>
-                    3. {t('Abmessungen & Menge', 'Dimensions & Quantity')}
+                    4. {t('Fertigungsparameter', 'Production Parameters')}
+                  </h2>
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <div>
+                      <label className="block text-xs font-semibold text-gray-500 mb-1">
+                        {t('Menge (Stück)', 'Quantity (pcs)')}
+                      </label>
+                      <input
+                        type="number"
+                        min="1"
+                        max="10000"
+                        value={form.quantity}
+                        onChange={e => { setForm(f => ({ ...f, quantity: parseInt(e.target.value) || 1 })); setResult(null); }}
+                        className="w-full px-3 py-2 border rounded-lg text-sm focus:outline-none focus:ring-2"
+                      />
+                    </div>
+                    {isFDM && (
+                      <div>
+                        <label className="block text-xs font-semibold text-gray-500 mb-1">
+                          {t('Infill (%)', 'Infill (%)')}
+                        </label>
+                        <input
+                          type="number"
+                          min="5"
+                          max="100"
+                          step="5"
+                          value={form.infillPercent}
+                          onChange={e => { setForm(f => ({ ...f, infillPercent: e.target.value })); setResult(null); }}
+                          className="w-full px-3 py-2 border rounded-lg text-sm focus:outline-none focus:ring-2"
+                        />
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Dimensions / Volume */}
+              {form.process && !isService && form.inputMode !== 'file' && (
+                <div className="bg-white rounded-xl border p-6 shadow-sm">
+                  <h2 className="font-bold text-lg mb-4" style={{ color: 'var(--fabrica-anthrazit)' }}>
+                    4. {t('Abmessungen & Menge', 'Dimensions & Quantity')}
                   </h2>
 
                   {/* Input mode toggle */}
@@ -443,7 +642,7 @@ export default function Kalkulator() {
               {form.process && (
                 <div className="bg-white rounded-xl border p-6 shadow-sm">
                   <h2 className="font-bold text-lg mb-4" style={{ color: 'var(--fabrica-anthrazit)' }}>
-                    {isService ? '3.' : '4.'} {t('Qualität / Auflösung', 'Quality / Resolution')}
+                    {isService ? '4.' : '5.'} {t('Qualität / Auflösung', 'Quality / Resolution')}
                   </h2>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                     {([
@@ -475,7 +674,7 @@ export default function Kalkulator() {
               {form.process && !isService && (
                 <div className="bg-white rounded-xl border p-6 shadow-sm">
                   <h2 className="font-bold text-lg mb-4" style={{ color: 'var(--fabrica-anthrazit)' }}>
-                    5. {t('Nachbearbeitung (optional)', 'Post-processing (optional)')}
+                    6. {t('Nachbearbeitung (optional)', 'Post-processing (optional)')}
                   </h2>
                   <div className="flex flex-wrap gap-2">
                     {postProcessingOptions.map(opt => (
@@ -501,7 +700,7 @@ export default function Kalkulator() {
               {form.process && (
                 <div className="bg-white rounded-xl border p-6 shadow-sm">
                   <h2 className="font-bold text-lg mb-4" style={{ color: 'var(--fabrica-anthrazit)' }}>
-                    {isService ? '4.' : '6.'} {t('Projektbeschreibung (optional)', 'Project description (optional)')}
+                    {isService ? '5.' : '7.'} {t('Projektbeschreibung (optional)', 'Project description (optional)')}
                   </h2>
                   <textarea
                     value={form.description}
@@ -521,9 +720,9 @@ export default function Kalkulator() {
               {/* Submit */}
               {form.process && form.material && (
                 <div className="flex gap-3">
-                  <button
+                <button
                     type="submit"
-                    disabled={estimateMutation.isPending}
+                    disabled={estimateMutation.isPending || analyseFileMutation.isPending || (form.inputMode === 'file' && !fileAnalysis)}
                     className="flex-1 flex items-center justify-center gap-2 py-4 text-base font-bold text-white rounded-xl transition-all hover:opacity-90 disabled:opacity-60"
                     style={{ backgroundColor: 'var(--fabrica-red)' }}
                   >
@@ -535,7 +734,7 @@ export default function Kalkulator() {
                     ) : (
                       <>
                         <Calculator size={20} />
-                        {t('Kosten schätzen', 'Estimate Costs')}
+                        {t('Unverbindlichen Rahmen berechnen', 'Calculate Non-binding Reference')}
                       </>
                     )}
                   </button>
@@ -574,7 +773,7 @@ export default function Kalkulator() {
                     {t('Ihre Schätzung erscheint hier', 'Your estimate will appear here')}
                   </p>
                   <p className="text-sm text-gray-400">
-                    {t('Wählen Sie Verfahren, Material und Abmessungen aus, um eine Schätzung durch System F3 zu erhalten.', 'Select process, material and dimensions to get an F3 system estimate.')}
+                    {t('Laden Sie Ihre CAD-Datei hoch oder geben Sie Maße ein. System F3 erstellt daraus einen unverbindlichen Fertigungsrahmen.', 'Upload your CAD file or enter dimensions. System F3 derives a non-binding manufacturing reference from it.')}
                   </p>
                 </div>
               )}
@@ -603,22 +802,21 @@ export default function Kalkulator() {
                     </div>
                     <div className="flex items-center justify-between mb-3">
                       <span className="text-sm font-semibold text-white/70 uppercase tracking-wide">
-                        {t('Grober Richtwert (Netto)', 'Rough Reference Value (Net)')}
+                        {t('Unverbindlicher Fertigungsrahmen', 'Non-binding Manufacturing Reference')}
                       </span>
                     </div>
                     <div className="flex items-end gap-2 mb-1">
-                      <span className="text-4xl font-bold">
-                        {result.costMin.toLocaleString('de-DE')} – {result.costMax.toLocaleString('de-DE')}
-                      </span>
+                      <span className="mb-1 text-lg font-bold text-white/75">{t('ab', 'from')}</span>
+                      <span className="text-4xl font-bold">{result.costMin.toLocaleString('de-DE')}</span>
                       <span className="text-2xl font-bold text-white/80 mb-0.5">€</span>
                     </div>
                     <p className="text-sm text-white/60">
-                      {t('zzgl. 19% MwSt.', 'excl. 19% VAT')}
+                      {t('netto · zuzüglich Versand und 19% MwSt.', 'net · plus shipping and 19% VAT')}
                     </p>
                     <div className="flex items-center gap-2 mt-3 text-sm text-white/70">
                       <Clock size={14} />
                       <span>
-                        {t('Lieferzeit: ', 'Delivery: ')}
+                        {t('Orientierende Durchlaufzeit: ', 'Indicative lead time: ')}
                         <strong className="text-white">{result.deliveryDays}–{result.deliveryDaysMax} {t('Werktage', 'business days')}</strong>
                       </span>
                     </div>
@@ -716,8 +914,8 @@ export default function Kalkulator() {
                   <div className="text-xs text-blue-700 leading-relaxed">
                     <strong>{t('Hinweis: ', 'Note: ')}</strong>
                     {t(
-                      'Diese Schätzung basiert auf typischen Marktpreisen und dient nur zur Orientierung. Für ein verbindliches Angebot laden Sie bitte Ihre CAD-Daten hoch oder kontaktieren Sie uns.',
-                      'This estimate is based on typical market prices and is for guidance only. For a binding quote, please upload your CAD data or contact us.'
+                      'Ihre CAD-Datei wird ausschließlich für diese Geometrieauswertung verwendet und nicht als Kalkulationsdatei gespeichert. Der Richtwert basiert auf Ihren hinterlegten Fertigungsparametern; Versand und technische Detailprüfung erfolgen erst im verbindlichen Angebot.',
+                      'Your CAD file is used exclusively for this geometry evaluation and is not stored as a calculation file. The reference value uses your configured production parameters; shipping and detailed technical review are included only in the binding quote.'
                     )}
                   </div>
                 </div>

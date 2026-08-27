@@ -295,3 +295,13 @@
 ## Ergebnis-Text entfernt (Bestandsschutz)
 - [x] "500 Teile in 3 Tagen geprüft, vollständige Prüfdokumentation, 3 Teile ausgesondert" aus GomAtos.tsx entfernt
 - [x] "500 Serienteile" aus Projekte.tsx (id 3) entfernt – ersetzt durch allgemeine Formulierung ohne Mengenangabe
+
+## F3 Kalkulator – dateibasierte Richtwert-Kalkulation
+- [x] Bestehenden F3-Kalkulator und den vorhandenen Datei-Upload technisch prüfen
+- [x] STL- und OBJ-Dateien serverseitig auf Volumen, Abmessungen und Dreiecke auswerten
+- [x] STEP-Dateien sicher entgegennehmen und mit OpenCascade-basierter CAD-Geometrie auswerten
+- [x] Mindestbestellung von 69 € netto zuzüglich Versand als feste Untergrenze einführen
+- [x] Preislogik auf einen nicht abschreckenden Preisrahmen mit klarer Unverbindlichkeits-Kennzeichnung umstellen
+- [x] Kalkulator-Oberfläche für Datei-Upload, Analysefortschritt und Ergebnisdarstellung überarbeiten
+- [x] Unit- und lokale End-to-End-Tests mit STL-, OBJ- und STEP-Dateien durchführen
+- [ ] Neue Funktion auf der veröffentlichten Website prüfen, bevor sie als abgeschlossen gemeldet wird
