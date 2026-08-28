@@ -117,85 +117,75 @@ export function useSupabaseMileage(
   }, [reload, userId]);
 
   const addTrip = useCallback(
-    (trip: Omit<Trip, "id">) => {
-      client
+    async (trip: Omit<Trip, "id">) => {
+      const { data, error } = await client
         .from("mileage_trips")
         .insert({ ...tripToRow(trip), user_id: userId })
         .select()
-        .single()
-        .then(({ data, error }) => {
-          if (error) return toast.error("Speichern fehlgeschlagen.");
-          if (data) setTrips(prev => [tripFromRow(data), ...prev]);
-        });
+        .single();
+      if (error) return toast.error("Speichern fehlgeschlagen.");
+      if (data) setTrips(prev => [tripFromRow(data), ...prev]);
     },
     [client, userId]
   );
 
   const updateTrip = useCallback(
-    (id: string, trip: Omit<Trip, "id">) => {
-      client
+    async (id: string, trip: Omit<Trip, "id">) => {
+      const { error } = await client
         .from("mileage_trips")
         .update(tripToRow(trip))
-        .eq("id", id)
-        .then(({ error }) => {
-          if (error) return toast.error("Aktualisieren fehlgeschlagen.");
-          setTrips(prev => prev.map(t => (t.id === id ? { ...trip, id } : t)));
-        });
+        .eq("id", id);
+      if (error) return toast.error("Aktualisieren fehlgeschlagen.");
+      setTrips(prev => prev.map(t => (t.id === id ? { ...trip, id } : t)));
     },
     [client]
   );
 
   const deleteTrip = useCallback(
-    (id: string) => {
-      client
+    async (id: string) => {
+      const { error } = await client
         .from("mileage_trips")
         .delete()
-        .eq("id", id)
-        .then(({ error }) => {
-          if (error) return toast.error("Löschen fehlgeschlagen.");
-          setTrips(prev => prev.filter(t => t.id !== id));
-        });
+        .eq("id", id);
+      if (error) return toast.error("Löschen fehlgeschlagen.");
+      setTrips(prev => prev.filter(t => t.id !== id));
     },
     [client]
   );
 
   const addAddress = useCallback(
-    (addr: Omit<SavedAddress, "id">) => {
-      client
+    async (addr: Omit<SavedAddress, "id">) => {
+      const { data, error } = await client
         .from("saved_addresses")
         .insert({ label: addr.label, address: addr.address, user_id: userId })
         .select()
-        .single()
-        .then(({ data, error }) => {
-          if (error) return toast.error("Speichern fehlgeschlagen.");
-          if (data)
-            setAddresses(prev =>
-              [...prev, { id: data.id, label: data.label, address: data.address }].sort(
-                (a, b) => a.label.localeCompare(b.label)
-              )
-            );
-        });
+        .single();
+      if (error) return toast.error("Speichern fehlgeschlagen.");
+      if (data)
+        setAddresses(prev =>
+          [...prev, { id: data.id, label: data.label, address: data.address }].sort(
+            (a, b) => a.label.localeCompare(b.label)
+          )
+        );
     },
     [client, userId]
   );
 
   const deleteAddress = useCallback(
-    (id: string) => {
-      client
+    async (id: string) => {
+      const { error } = await client
         .from("saved_addresses")
         .delete()
-        .eq("id", id)
-        .then(({ error }) => {
-          if (error) return toast.error("Löschen fehlgeschlagen.");
-          setAddresses(prev => prev.filter(a => a.id !== id));
-        });
+        .eq("id", id);
+      if (error) return toast.error("Löschen fehlgeschlagen.");
+      setAddresses(prev => prev.filter(a => a.id !== id));
     },
     [client]
   );
 
   const saveSettings = useCallback(
-    (s: MileageSettings) => {
-      client
+    async (s: MileageSettings) => {
+      const { error } = await client
         .from("mileage_settings")
         .upsert({
           user_id: userId,
@@ -204,11 +194,9 @@ export function useSupabaseMileage(
           personnel_number: s.personnelNumber,
           default_start_address: s.defaultStartAddress,
           rate_per_km: s.ratePerKm,
-        })
-        .then(({ error }) => {
-          if (error) return toast.error("Speichern fehlgeschlagen.");
-          setSettings(s);
         });
+      if (error) return toast.error("Speichern fehlgeschlagen.");
+      setSettings(s);
     },
     [client, userId]
   );

@@ -305,3 +305,9 @@
 - [x] Kalkulator-Oberfläche für Datei-Upload, Analysefortschritt und Ergebnisdarstellung überarbeiten
 - [x] Unit- und lokale End-to-End-Tests mit STL-, OBJ- und STEP-Dateien durchführen
 - [ ] Neue Funktion auf der veröffentlichten Website prüfen, bevor sie als abgeschlossen gemeldet wird
+
+## BUG: Deployment-Build fehlgeschlagen – fehlende Wouter-Patch-Datei
+- [x] Ursache ermittelt: Der Deployment-Build kopiert vor `pnpm install` nur package.json und pnpm-lock.yaml; die referenzierte Wouter-Patch-Datei ist dort nicht verfügbar
+- [x] Nicht produktionsfähige Wouter-Patch-Referenz aus package.json und pnpm-lock.yaml entfernt; die Routing-Funktion der Website bleibt unverändert
+- [x] Produktionsinstallation mit `pnpm install --frozen-lockfile` erfolgreich lokal geprüft
+- [x] Vorbestehende implizite `any`-Fehler in `useSupabaseMileage.ts` behoben und vollständige TypeScript-Prüfung wiederhergestellt
