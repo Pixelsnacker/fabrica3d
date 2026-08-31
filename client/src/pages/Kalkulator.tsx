@@ -802,7 +802,7 @@ export default function Kalkulator() {
                     </div>
                     <div className="flex items-center justify-between mb-3">
                       <span className="text-sm font-semibold text-white/70 uppercase tracking-wide">
-                        {t('Unverbindlicher Fertigungsrahmen', 'Non-binding Manufacturing Reference')}
+                        {t('Unverbindlicher Gesamtpreis', 'Non-binding Total Price')}
                       </span>
                     </div>
                     <div className="flex items-end gap-2 mb-1">
@@ -811,7 +811,10 @@ export default function Kalkulator() {
                       <span className="text-2xl font-bold text-white/80 mb-0.5">€</span>
                     </div>
                     <p className="text-sm text-white/60">
-                      {t('netto · zuzüglich Versand und 19% MwSt.', 'net · plus shipping and 19% VAT')}
+                      {t(
+                        `Gesamtpreis für ${form.quantity} Stück · netto · zuzüglich Versand und 19% MwSt.`,
+                        `Total price for ${form.quantity} pcs · net · plus shipping and 19% VAT`
+                      )}
                     </p>
                     <div className="flex items-center gap-2 mt-3 text-sm text-white/70">
                       <Clock size={14} />

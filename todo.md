@@ -306,6 +306,9 @@
 - [x] Unit- und lokale End-to-End-Tests mit STL-, OBJ- und STEP-Dateien durchführen
 - [ ] Neue Funktion auf der veröffentlichten Website prüfen, bevor sie als abgeschlossen gemeldet wird
 
+## F3 Kalkulator – Preiskennzeichnung
+- [x] Preis sichtbar als Gesamtpreis für die gewählte Stückzahl gekennzeichnet (DE/EN)
+
 ## BUG: Deployment-Build fehlgeschlagen – fehlende Wouter-Patch-Datei
 - [x] Ursache ermittelt: Der Deployment-Build kopiert vor `pnpm install` nur package.json und pnpm-lock.yaml; die referenzierte Wouter-Patch-Datei ist dort nicht verfügbar
 - [x] Nicht produktionsfähige Wouter-Patch-Referenz aus package.json und pnpm-lock.yaml entfernt; die Routing-Funktion der Website bleibt unverändert
