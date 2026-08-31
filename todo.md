@@ -314,3 +314,7 @@
 - [x] Nicht produktionsfähige Wouter-Patch-Referenz aus package.json und pnpm-lock.yaml entfernt; die Routing-Funktion der Website bleibt unverändert
 - [x] Produktionsinstallation mit `pnpm install --frozen-lockfile` erfolgreich lokal geprüft
 - [x] Vorbestehende implizite `any`-Fehler in `useSupabaseMileage.ts` behoben und vollständige TypeScript-Prüfung wiederhergestellt
+
+## BUG: Veröffentlichte Domain liefert Not Found
+- [x] Ursache eingegrenzt: Der Produktionsbuild liefert Homepage und Kalkulator lokal mit HTTP 200 aus; die veröffentlichte Domain verweist derzeit auf keine verfügbare Laufzeitinstanz
+- [ ] Veröffentlichung wiederherstellen und Homepage sowie F3-Kalkulator live prüfen
